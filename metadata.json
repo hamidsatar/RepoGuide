@@ -1,0 +1,6 @@
+{
+  "name": "RepoGuide – AI Codebase Understanding Assistant",
+  "description": "Developer productivity workspace for managing public GitHub repositories, analysis jobs, saved reports, and repository-linked conversations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

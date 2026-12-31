@@ -1,0 +1,519 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // Default-Deny Catch-All Safety Net
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Hardened Helper Primitives
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(ownerUid) {
+      return isSignedIn() && request.auth.uid == ownerUid;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email_verified == true && request.auth.token.email == '70202973@student.uol.edu.pk') ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalInt(data, field, minVal, maxVal) {
+      return !(field in data) || (data[field] is int && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isOptionalBoundedStringList(data, field, maxItems) {
+      return !(field in data) || (
+        data[field] is list &&
+        data[field].size() <= maxItems &&
+        (data[field].size() == 0 || (data[field][0] is string && data[field][0].size() <= 100))
+      );
+    }
+
+    function isValidGitHubUrl(url) {
+      return url is string &&
+        url.size() >= 19 &&
+        url.size() <= 300 &&
+        url.matches('^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$');
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() >= 3 &&
+        email.size() <= 254 &&
+        email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
+    }
+
+    function isValidAnalysisStatus(status) {
+      return status in ['queued', 'pending', 'processing', 'completed', 'failed'];
+    }
+
+    function isTerminalAnalysisStatus(status) {
+      return status == 'completed' || status == 'failed';
+    }
+
+    // =========================================================================
+    // Entity Validation Blueprints (Synced verbatim with firebase-blueprint.json)
+    // =========================================================================
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'role', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'name', 'email', 'role', 'status', 'photoURL', 'bio', 'githubUsername', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        isValidEmail(data.email) &&
+        data.role in ['user', 'admin'] &&
+        data.status in ['active', 'suspended'] &&
+        isOptionalString(data, 'photoURL', 500) &&
+        isOptionalString(data, 'bio', 400) &&
+        isOptionalString(data, 'githubUsername', 64) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminMarker(data) {
+      return data.keys().hasAll(['uid', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'grantedBy', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidRepository(data) {
+      return data.keys().hasAll(['repositoryId', 'userId', 'githubUrl', 'owner', 'name', 'defaultBranch', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'repositoryId', 'userId', 'githubUrl', 'owner', 'name', 'description',
+          'primaryLanguage', 'defaultBranch', 'latestCommitSha', 'starsCount',
+          'forksCount', 'openIssuesCount', 'topics', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.repositoryId) &&
+        isValidId(data.userId) &&
+        isValidGitHubUrl(data.githubUrl) &&
+        data.owner is string && data.owner.size() >= 1 && data.owner.size() <= 100 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        isOptionalString(data, 'description', 1000) &&
+        isOptionalString(data, 'primaryLanguage', 60) &&
+        data.defaultBranch is string && data.defaultBranch.size() >= 1 && data.defaultBranch.size() <= 120 &&
+        isOptionalString(data, 'latestCommitSha', 64) &&
+        isOptionalInt(data, 'starsCount', 0, 10000000) &&
+        isOptionalInt(data, 'forksCount', 0, 10000000) &&
+        isOptionalInt(data, 'openIssuesCount', 0, 10000000) &&
+        isOptionalBoundedStringList(data, 'topics', 10) &&
+        isOptionalString(data, 'notes', 2000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAnalysisJob(data) {
+      return data.keys().hasAll(['jobId', 'repositoryId', 'repositoryName', 'userId', 'status', 'requestedScope', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'jobId', 'repositoryId', 'repositoryName', 'userId', 'commitSha',
+          'status', 'errorCode', 'requestedScope', 'startedAt', 'completedAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.jobId) &&
+        isValidId(data.repositoryId) &&
+        data.repositoryName is string && data.repositoryName.size() >= 1 && data.repositoryName.size() <= 225 &&
+        isValidId(data.userId) &&
+        isOptionalString(data, 'commitSha', 64) &&
+        isValidAnalysisStatus(data.status) &&
+        isOptionalString(data, 'errorCode', 120) &&
+        data.requestedScope in ['full', 'structure', 'dependencies', 'onboarding'] &&
+        (!('startedAt' in data) || data.startedAt == null || data.startedAt is timestamp) &&
+        (!('completedAt' in data) || data.completedAt == null || data.completedAt is timestamp) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAnalysisReport(data) {
+      return data.keys().hasAll(['reportId', 'repositoryId', 'repositoryName', 'userId', 'jobId', 'title', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'reportId', 'repositoryId', 'repositoryName', 'userId', 'jobId',
+          'title', 'summary', 'personalNotes', 'status', 'commitSha', 'branch',
+          'languages', 'frameworks', 'architectureData', 'onboardingGuide',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.reportId) &&
+        isValidId(data.repositoryId) &&
+        data.repositoryName is string && data.repositoryName.size() >= 1 && data.repositoryName.size() <= 225 &&
+        isValidId(data.userId) &&
+        isValidId(data.jobId) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        isOptionalString(data, 'summary', 4000) &&
+        isOptionalString(data, 'personalNotes', 5000) &&
+        isValidAnalysisStatus(data.status) &&
+        isOptionalString(data, 'commitSha', 64) &&
+        isOptionalString(data, 'branch', 120) &&
+        isOptionalBoundedStringList(data, 'languages', 20) &&
+        isOptionalBoundedStringList(data, 'frameworks', 20) &&
+        (!('architectureData' in data) || data.architectureData == null || data.architectureData is map) &&
+        isOptionalString(data, 'onboardingGuide', 8000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFileAnalysis(data) {
+      return data.keys().hasAll(['fileAnalysisId', 'reportId', 'repositoryId', 'userId', 'filePath', 'detectedType', 'createdAt']) &&
+        data.keys().hasOnly([
+          'fileAnalysisId', 'reportId', 'repositoryId', 'userId',
+          'filePath', 'summary', 'detectedType', 'sizeBytes', 'createdAt'
+        ]) &&
+        isValidId(data.fileAnalysisId) &&
+        isValidId(data.reportId) &&
+        isValidId(data.repositoryId) &&
+        isValidId(data.userId) &&
+        data.filePath is string && data.filePath.size() >= 1 && data.filePath.size() <= 500 &&
+        isOptionalString(data, 'summary', 2000) &&
+        data.detectedType is string && data.detectedType.size() >= 1 && data.detectedType.size() <= 60 &&
+        isOptionalInt(data, 'sizeBytes', 0, 50000000) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidConversation(data) {
+      return data.keys().hasAll(['conversationId', 'userId', 'repositoryId', 'repositoryName', 'title', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'conversationId', 'userId', 'repositoryId', 'repositoryName',
+          'title', 'lastMessagePreview', 'messageCount', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.conversationId) &&
+        isValidId(data.userId) &&
+        isValidId(data.repositoryId) &&
+        data.repositoryName is string && data.repositoryName.size() >= 1 && data.repositoryName.size() <= 225 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        isOptionalString(data, 'lastMessagePreview', 240) &&
+        isOptionalInt(data, 'messageCount', 0, 100000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasAll(['messageId', 'conversationId', 'userId', 'sender', 'content', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'messageId', 'conversationId', 'userId', 'sender', 'content',
+          'sourceReferences', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.messageId) &&
+        isValidId(data.conversationId) &&
+        isValidId(data.userId) &&
+        data.sender in ['user', 'note'] &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 4000 &&
+        isOptionalBoundedStringList(data, 'sourceReferences', 10) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidActivityHistory(data) {
+      return data.keys().hasAll(['activityId', 'userId', 'action', 'entityType', 'entityId', 'createdAt']) &&
+        data.keys().hasOnly(['activityId', 'userId', 'action', 'entityType', 'entityId', 'summary', 'createdAt']) &&
+        isValidId(data.activityId) &&
+        isValidId(data.userId) &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 80 &&
+        data.entityType in ['user', 'repository', 'analysisJob', 'analysisReport', 'conversation', 'message'] &&
+        data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128 &&
+        isOptionalString(data, 'summary', 240) &&
+        data.createdAt is timestamp;
+    }
+
+    // Relational ownership helpers (called AFTER auth and static validation)
+    function ownsRepository(repoId) {
+      return exists(/databases/$(database)/documents/repositories/$(repoId)) &&
+        get(/databases/$(database)/documents/repositories/$(repoId)).data.userId == request.auth.uid;
+    }
+
+    function ownsReport(reportId) {
+      return exists(/databases/$(database)/documents/analysisReports/$(reportId)) &&
+        get(/databases/$(database)/documents/analysisReports/$(reportId)).data.userId == request.auth.uid;
+    }
+
+    function ownsConversation(convId) {
+      return exists(/databases/$(database)/documents/conversations/$(convId)) &&
+        get(/databases/$(database)/documents/conversations/$(convId)).data.userId == request.auth.uid;
+    }
+
+    // =========================================================================
+    // 1. /users/{userId} — PII isolated to owner or verified administrator
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || existing().uid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().role == 'user' &&
+        incoming().status == 'active' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'status', 'updatedAt'])) ||
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'photoURL', 'bio', 'githubUsername', 'updatedAt']))
+        );
+
+      allow delete: if isSignedIn() && isValidId(userId) && isAdmin();
+    }
+
+    // =========================================================================
+    // 2. /admins/{adminUid} — Admin role allowlist (verified admins only)
+    // =========================================================================
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+        isValidId(adminUid) &&
+        isValidAdminMarker(incoming()) &&
+        incoming().uid == adminUid &&
+        incoming().grantedBy == request.auth.uid &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(adminUid);
+    }
+
+    // =========================================================================
+    // 3. /repositories/{repositoryId} — User-owned public GitHub repositories
+    // =========================================================================
+    match /repositories/{repositoryId} {
+      allow get: if isSignedIn() && isValidId(repositoryId) && (isOwner(existing().userId) || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+        isValidId(repositoryId) &&
+        isValidRepository(incoming()) &&
+        incoming().repositoryId == repositoryId &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        isValidId(repositoryId) &&
+        isValidRepository(incoming()) &&
+        incoming().repositoryId == existing().repositoryId &&
+        incoming().userId == existing().userId &&
+        incoming().githubUrl == existing().githubUrl &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isOwner(existing().userId) || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'description', 'primaryLanguage', 'defaultBranch', 'latestCommitSha',
+          'starsCount', 'forksCount', 'openIssuesCount', 'topics', 'notes', 'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn() && isValidId(repositoryId) && (isOwner(existing().userId) || isAdmin());
+    }
+
+    // =========================================================================
+    // 4. /analysisJobs/{jobId} — Repository analysis job records
+    // =========================================================================
+    match /analysisJobs/{jobId} {
+      allow get: if isSignedIn() && isValidId(jobId) && (isOwner(existing().userId) || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+        isValidId(jobId) &&
+        isValidAnalysisJob(incoming()) &&
+        incoming().jobId == jobId &&
+        incoming().userId == request.auth.uid &&
+        incoming().status in ['queued', 'pending'] &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        ownsRepository(incoming().repositoryId);
+
+      allow update: if isSignedIn() &&
+        isValidId(jobId) &&
+        isValidAnalysisJob(incoming()) &&
+        incoming().jobId == existing().jobId &&
+        incoming().repositoryId == existing().repositoryId &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'errorCode', 'startedAt', 'completedAt', 'updatedAt'])) ||
+          (
+            isOwner(existing().userId) &&
+            !isTerminalAnalysisStatus(existing().status) &&
+            incoming().status in ['queued', 'pending'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSignedIn() && isValidId(jobId) && (isOwner(existing().userId) || isAdmin());
+    }
+
+    // =========================================================================
+    // 5. /analysisReports/{reportId} — Saved analysis report records
+    // =========================================================================
+    match /analysisReports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) && (isOwner(existing().userId) || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+        isValidId(reportId) &&
+        isValidAnalysisReport(incoming()) &&
+        incoming().reportId == reportId &&
+        incoming().userId == request.auth.uid &&
+        incoming().status in ['queued', 'pending'] &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        ownsRepository(incoming().repositoryId);
+
+      allow update: if isSignedIn() &&
+        isValidId(reportId) &&
+        isValidAnalysisReport(incoming()) &&
+        incoming().reportId == existing().reportId &&
+        incoming().repositoryId == existing().repositoryId &&
+        incoming().jobId == existing().jobId &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'personalNotes', 'status', 'summary', 'updatedAt'])) ||
+          (
+            isOwner(existing().userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'personalNotes', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSignedIn() && isValidId(reportId) && (isOwner(existing().userId) || isAdmin());
+    }
+
+    // =========================================================================
+    // 6. /fileAnalyses/{fileAnalysisId} — Per-file metadata records
+    // =========================================================================
+    match /fileAnalyses/{fileAnalysisId} {
+      allow get: if isSignedIn() && isValidId(fileAnalysisId) && (isOwner(existing().userId) || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+        isValidId(fileAnalysisId) &&
+        isValidFileAnalysis(incoming()) &&
+        incoming().fileAnalysisId == fileAnalysisId &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        ownsReport(incoming().reportId);
+
+      allow update: if isSignedIn() &&
+        isValidId(fileAnalysisId) &&
+        isValidFileAnalysis(incoming()) &&
+        incoming().fileAnalysisId == existing().fileAnalysisId &&
+        incoming().reportId == existing().reportId &&
+        incoming().repositoryId == existing().repositoryId &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        (isOwner(existing().userId) || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['summary']);
+
+      allow delete: if isSignedIn() && isValidId(fileAnalysisId) && (isOwner(existing().userId) || isAdmin());
+    }
+
+    // =========================================================================
+    // 7. /conversations/{conversationId} — Repository-linked conversations
+    // =========================================================================
+    match /conversations/{conversationId} {
+      allow get: if isSignedIn() && isValidId(conversationId) && (isOwner(existing().userId) || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+        isValidId(conversationId) &&
+        isValidConversation(incoming()) &&
+        incoming().conversationId == conversationId &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        ownsRepository(incoming().repositoryId);
+
+      allow update: if isSignedIn() &&
+        isValidId(conversationId) &&
+        isValidConversation(incoming()) &&
+        incoming().conversationId == existing().conversationId &&
+        incoming().userId == existing().userId &&
+        incoming().repositoryId == existing().repositoryId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isOwner(existing().userId) || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'lastMessagePreview', 'messageCount', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(conversationId) && (isOwner(existing().userId) || isAdmin());
+    }
+
+    // =========================================================================
+    // 8. /messages/{messageId} — User messages and personal notes
+    // =========================================================================
+    match /messages/{messageId} {
+      allow get: if isSignedIn() && isValidId(messageId) && (isOwner(existing().userId) || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+        isValidId(messageId) &&
+        isValidMessage(incoming()) &&
+        incoming().messageId == messageId &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        ownsConversation(incoming().conversationId);
+
+      allow update: if isSignedIn() &&
+        isValidId(messageId) &&
+        isValidMessage(incoming()) &&
+        incoming().messageId == existing().messageId &&
+        incoming().conversationId == existing().conversationId &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isOwner(existing().userId) || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['content', 'sender', 'sourceReferences', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(messageId) && (isOwner(existing().userId) || isAdmin());
+    }
+
+    // =========================================================================
+    // 9. /activityHistory/{activityId} — Append-only audit & activity trail
+    // =========================================================================
+    match /activityHistory/{activityId} {
+      allow get: if isSignedIn() && isValidId(activityId) && (isOwner(existing().userId) || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+        isValidId(activityId) &&
+        isValidActivityHistory(incoming()) &&
+        incoming().activityId == activityId &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(activityId);
+    }
+  }
+}
