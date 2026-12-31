@@ -45,13 +45,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setProfileError(null);
     setUser(firebaseUser);
     try {
-      const userProfile = await ensureUserProfile(firebaseUser);
+      // Refresh Firebase Auth user metadata so emailVerified reflects link clicks promptly
+      try {
+        await firebaseUser.reload();
+      } catch {
+        // Continue with cached auth state if offline/transiently unreachable
+      }
+
+      const activeUser = auth.currentUser || firebaseUser;
+      const userProfile = await ensureUserProfile(activeUser);
       setProfile(userProfile);
 
       const isBootstrappedAdmin =
-        firebaseUser.emailVerified &&
-        firebaseUser.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
-      const hasAdminMarker = isBootstrappedAdmin ? true : await checkAdminMarker(firebaseUser.uid);
+        activeUser.emailVerified &&
+        activeUser.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+      const hasAdminMarker = isBootstrappedAdmin ? true : await checkAdminMarker(activeUser.uid);
 
       setIsAdmin(isBootstrappedAdmin || hasAdminMarker || userProfile.role === 'admin');
     } catch (error) {

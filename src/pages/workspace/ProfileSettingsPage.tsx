@@ -1,7 +1,8 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { MailCheck } from 'lucide-react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { MailCheck, RefreshCw } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import { useNotifications } from '../../hooks/useNotifications';
+import { auth } from '../../lib/firebase';
 import { updateOwnProfile } from '../../services/userService';
 import { requestPasswordReset, resendVerificationEmail } from '../../services/authService';
 import { validateFullName, validateOptionalText } from '../../lib/validators';
@@ -12,6 +13,12 @@ import { Button } from '../../components/ui/Button';
 import { Card, CardBody, CardHeader } from '../../components/ui/Card';
 import { Input } from '../../components/ui/Input';
 import { Textarea } from '../../components/ui/Textarea';
+
+interface VerificationDiagnostic {
+  email: string;
+  emailVerified: boolean;
+  uid: string;
+}
 
 export function ProfileSettingsPage() {
   const { user, profile, refreshProfile } = useAuth();
@@ -24,6 +31,40 @@ export function ProfileSettingsPage() {
   const [resending, setResending] = useState(false);
   const [resetting, setResetting] = useState(false);
 
+  // Temporary diagnostic state for verifying Firebase emailVerified status
+  const [diagnostic, setDiagnostic] = useState<VerificationDiagnostic | null>(null);
+  const [checkingVerification, setCheckingVerification] = useState(false);
+  const [verificationError, setVerificationError] = useState<string | null>(null);
+
+  const refreshVerificationStatus = useCallback(async () => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) {
+      setDiagnostic(null);
+      return;
+    }
+
+    setCheckingVerification(true);
+    setVerificationError(null);
+    try {
+      await currentUser.reload();
+      const reloadedUser = auth.currentUser;
+      if (!reloadedUser) return;
+
+      // Refresh cached ID token claims silently (never stored, logged, or displayed)
+      await reloadedUser.getIdToken(true);
+
+      setDiagnostic({
+        email: reloadedUser.email || '—',
+        emailVerified: Boolean(reloadedUser.emailVerified),
+        uid: reloadedUser.uid,
+      });
+    } catch (err) {
+      setVerificationError(getSafeErrorMessage(err, 'Unable to refresh verification status. Please try again.'));
+    } finally {
+      setCheckingVerification(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (profile) {
       setName(profile.name || '');
@@ -31,6 +72,14 @@ export function ProfileSettingsPage() {
       setBio(profile.bio || '');
     }
   }, [profile]);
+
+  useEffect(() => {
+    if (user) {
+      void refreshVerificationStatus();
+    }
+  }, [user, refreshVerificationStatus]);
+
+  const effectiveEmailVerified = diagnostic?.emailVerified ?? Boolean(user?.emailVerified);
 
   const handleSaveProfile = async (e: FormEvent) => {
     e.preventDefault();
@@ -143,10 +192,10 @@ export function ProfileSettingsPage() {
             <div>
               <p className="text-sm font-medium text-white">Email status</p>
               <p className="text-xs text-slate-400 mt-0.5">
-                {user?.emailVerified ? 'Your email address is verified.' : 'Verify your email address to protect your account.'}
+                {effectiveEmailVerified ? 'Your email address is verified.' : 'Verify your email address to protect your account.'}
               </p>
             </div>
-            {user?.emailVerified ? (
+            {effectiveEmailVerified ? (
               <span className="text-xs font-medium text-emerald-300">Verified</span>
             ) : (
               <Button variant="secondary" size="sm" loading={resending} onClick={() => void handleVerifyEmail()}>
@@ -167,6 +216,59 @@ export function ProfileSettingsPage() {
               Reset password
             </Button>
           </div>
+        </CardBody>
+      </Card>
+
+      {/* Temporary diagnostic display — safe to remove once all accounts are verified */}
+      <Card>
+        <CardHeader>
+          <div>
+            <h2 className="text-sm font-semibold text-white">Email Verification Diagnostic (Temporary)</h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Reloads your Firebase Auth user record and displays current verification status.
+            </p>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={checkingVerification}
+            onClick={() => void refreshVerificationStatus()}
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Refresh
+          </Button>
+        </CardHeader>
+        <CardBody className="space-y-3">
+          {verificationError && (
+            <div className="rounded-lg bg-rose-500/10 border border-rose-500/25 px-3.5 py-2.5 text-xs text-rose-300">
+              {verificationError}
+            </div>
+          )}
+
+          {checkingVerification && !diagnostic ? (
+            <p className="text-xs text-slate-400">Checking verification status...</p>
+          ) : (
+            <dl className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div className="rounded-lg bg-[#0d1018] border border-white/[0.06] p-3">
+                <dt className="text-slate-500">Email</dt>
+                <dd className="mt-1 text-slate-100 break-all">{diagnostic?.email || user?.email || '—'}</dd>
+              </div>
+              <div className="rounded-lg bg-[#0d1018] border border-white/[0.06] p-3">
+                <dt className="text-slate-500">emailVerified</dt>
+                <dd
+                  className={`mt-1 font-mono font-semibold ${
+                    effectiveEmailVerified ? 'text-emerald-300' : 'text-amber-300'
+                  }`}
+                >
+                  {effectiveEmailVerified ? 'true' : 'false'}
+                </dd>
+              </div>
+              <div className="rounded-lg bg-[#0d1018] border border-white/[0.06] p-3">
+                <dt className="text-slate-500">UID</dt>
+                <dd className="mt-1 font-mono text-slate-200 break-all">{diagnostic?.uid || user?.uid || '—'}</dd>
+              </div>
+            </dl>
+          )}
         </CardBody>
       </Card>
     </div>
