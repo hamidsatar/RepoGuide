@@ -6,7 +6,7 @@ import { Input } from '../../components/ui/Input';
 import { Card, CardBody } from '../../components/ui/Card';
 import { Modal } from '../../components/ui/Modal';
 import { useNotifications } from '../../hooks/useNotifications';
-import { loginWithEmail, loginWithGoogle, requestPasswordReset } from '../../services/authService';
+import { loginWithEmail, requestPasswordReset } from '../../services/authService';
 import { validateEmail, validatePassword } from '../../lib/validators';
 import { getSafeErrorMessage } from '../../lib/firestoreErrors';
 
@@ -20,7 +20,6 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState<{ email?: string; password?: string; form?: string }>({});
   const [submitting, setSubmitting] = useState(false);
-  const [googleLoading, setGoogleLoading] = useState(false);
 
   const [resetOpen, setResetOpen] = useState(false);
   const [resetEmail, setResetEmail] = useState('');
@@ -46,20 +45,6 @@ export function LoginPage() {
       setErrors({ form: getSafeErrorMessage(err, 'Unable to sign in. Please check your credentials.') });
     } finally {
       setSubmitting(false);
-    }
-  };
-
-  const handleGoogleSignIn = async () => {
-    setErrors({});
-    setGoogleLoading(true);
-    try {
-      await loginWithGoogle();
-      notify('success', 'Welcome back', 'Signed in with Google.');
-      navigate(redirectPath, { replace: true });
-    } catch (err) {
-      setErrors({ form: getSafeErrorMessage(err, 'Google sign-in failed. Please try again.') });
-    } finally {
-      setGoogleLoading(false);
     }
   };
 
@@ -102,22 +87,6 @@ export function LoginPage() {
               </div>
             )}
 
-            <Button
-              variant="secondary"
-              className="w-full"
-              loading={googleLoading}
-              disabled={submitting}
-              onClick={() => void handleGoogleSignIn()}
-            >
-              Continue with Google
-            </Button>
-
-            <div className="flex items-center gap-3 text-xs text-slate-500">
-              <div className="flex-1 h-px bg-white/[0.06]" />
-              <span>or</span>
-              <div className="flex-1 h-px bg-white/[0.06]" />
-            </div>
-
             <form onSubmit={handleSubmit} className="space-y-4" noValidate>
               <Input
                 label="Email"
@@ -152,7 +121,7 @@ export function LoginPage() {
                 </button>
               </div>
 
-              <Button type="submit" className="w-full" loading={submitting} disabled={googleLoading}>
+              <Button type="submit" className="w-full" loading={submitting}>
                 Sign in
               </Button>
             </form>

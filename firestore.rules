@@ -35,8 +35,16 @@ service cloud.firestore {
 
     function isAdmin() {
       return isSignedIn() && (
-        (request.auth.token.email_verified == true && request.auth.token.email == '70202973@student.uol.edu.pk') ||
+        (request.auth.token.email_verified == true && request.auth.token.email == 'f20242661251@umt.edu.pk') ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isActiveUser() {
+      return isSignedIn() && (
+        isAdmin() ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active')
       );
     }
 
@@ -245,9 +253,16 @@ service cloud.firestore {
         get(/databases/$(database)/documents/repositories/$(repoId)).data.userId == request.auth.uid;
     }
 
-    function ownsReport(reportId) {
+    function ownsReportForRepo(reportId, repoId) {
       return exists(/databases/$(database)/documents/analysisReports/$(reportId)) &&
-        get(/databases/$(database)/documents/analysisReports/$(reportId)).data.userId == request.auth.uid;
+        get(/databases/$(database)/documents/analysisReports/$(reportId)).data.userId == request.auth.uid &&
+        get(/databases/$(database)/documents/analysisReports/$(reportId)).data.repositoryId == repoId;
+    }
+
+    function ownsJobForRepo(jobId, repoId) {
+      return existsAfter(/databases/$(database)/documents/analysisJobs/$(jobId)) &&
+        getAfter(/databases/$(database)/documents/analysisJobs/$(jobId)).data.userId == request.auth.uid &&
+        getAfter(/databases/$(database)/documents/analysisJobs/$(jobId)).data.repositoryId == repoId;
     }
 
     function ownsConversation(convId) {
@@ -280,7 +295,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'status', 'updatedAt'])) ||
-          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'photoURL', 'bio', 'githubUsername', 'updatedAt']))
+          (isOwner(userId) && existing().status == 'active' && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'photoURL', 'bio', 'githubUsername', 'updatedAt']))
         );
 
       allow delete: if isSignedIn() && isValidId(userId) && isAdmin();
@@ -308,10 +323,10 @@ service cloud.firestore {
     // 3. /repositories/{repositoryId} — User-owned public GitHub repositories
     // =========================================================================
     match /repositories/{repositoryId} {
-      allow get: if isSignedIn() && isValidId(repositoryId) && (isOwner(existing().userId) || isAdmin());
-      allow list: if isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
+      allow get: if isActiveUser() && isValidId(repositoryId) && (isOwner(existing().userId) || isAdmin());
+      allow list: if isActiveUser() && (isAdmin() || existing().userId == request.auth.uid);
 
-      allow create: if isSignedIn() &&
+      allow create: if isActiveUser() &&
         isValidId(repositoryId) &&
         isValidRepository(incoming()) &&
         incoming().repositoryId == repositoryId &&
@@ -319,7 +334,7 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
 
-      allow update: if isSignedIn() &&
+      allow update: if isActiveUser() &&
         isValidId(repositoryId) &&
         isValidRepository(incoming()) &&
         incoming().repositoryId == existing().repositoryId &&
@@ -333,17 +348,17 @@ service cloud.firestore {
           'starsCount', 'forksCount', 'openIssuesCount', 'topics', 'notes', 'updatedAt'
         ]);
 
-      allow delete: if isSignedIn() && isValidId(repositoryId) && (isOwner(existing().userId) || isAdmin());
+      allow delete: if isActiveUser() && isValidId(repositoryId) && (isOwner(existing().userId) || isAdmin());
     }
 
     // =========================================================================
     // 4. /analysisJobs/{jobId} — Repository analysis job records
     // =========================================================================
     match /analysisJobs/{jobId} {
-      allow get: if isSignedIn() && isValidId(jobId) && (isOwner(existing().userId) || isAdmin());
-      allow list: if isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
+      allow get: if isActiveUser() && isValidId(jobId) && (isOwner(existing().userId) || isAdmin());
+      allow list: if isActiveUser() && (isAdmin() || existing().userId == request.auth.uid);
 
-      allow create: if isSignedIn() &&
+      allow create: if isActiveUser() &&
         isValidId(jobId) &&
         isValidAnalysisJob(incoming()) &&
         incoming().jobId == jobId &&
@@ -353,7 +368,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         ownsRepository(incoming().repositoryId);
 
-      allow update: if isSignedIn() &&
+      allow update: if isActiveUser() &&
         isValidId(jobId) &&
         isValidAnalysisJob(incoming()) &&
         incoming().jobId == existing().jobId &&
@@ -370,17 +385,17 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isSignedIn() && isValidId(jobId) && (isOwner(existing().userId) || isAdmin());
+      allow delete: if isActiveUser() && isValidId(jobId) && (isOwner(existing().userId) || isAdmin());
     }
 
     // =========================================================================
     // 5. /analysisReports/{reportId} — Saved analysis report records
     // =========================================================================
     match /analysisReports/{reportId} {
-      allow get: if isSignedIn() && isValidId(reportId) && (isOwner(existing().userId) || isAdmin());
-      allow list: if isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
+      allow get: if isActiveUser() && isValidId(reportId) && (isOwner(existing().userId) || isAdmin());
+      allow list: if isActiveUser() && (isAdmin() || existing().userId == request.auth.uid);
 
-      allow create: if isSignedIn() &&
+      allow create: if isActiveUser() &&
         isValidId(reportId) &&
         isValidAnalysisReport(incoming()) &&
         incoming().reportId == reportId &&
@@ -388,9 +403,10 @@ service cloud.firestore {
         incoming().status in ['queued', 'pending'] &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        ownsRepository(incoming().repositoryId);
+        ownsRepository(incoming().repositoryId) &&
+        ownsJobForRepo(incoming().jobId, incoming().repositoryId);
 
-      allow update: if isSignedIn() &&
+      allow update: if isActiveUser() &&
         isValidId(reportId) &&
         isValidAnalysisReport(incoming()) &&
         incoming().reportId == existing().reportId &&
@@ -406,25 +422,25 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isSignedIn() && isValidId(reportId) && (isOwner(existing().userId) || isAdmin());
+      allow delete: if isActiveUser() && isValidId(reportId) && (isOwner(existing().userId) || isAdmin());
     }
 
     // =========================================================================
     // 6. /fileAnalyses/{fileAnalysisId} — Per-file metadata records
     // =========================================================================
     match /fileAnalyses/{fileAnalysisId} {
-      allow get: if isSignedIn() && isValidId(fileAnalysisId) && (isOwner(existing().userId) || isAdmin());
-      allow list: if isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
+      allow get: if isActiveUser() && isValidId(fileAnalysisId) && (isOwner(existing().userId) || isAdmin());
+      allow list: if isActiveUser() && (isAdmin() || existing().userId == request.auth.uid);
 
-      allow create: if isSignedIn() &&
+      allow create: if isActiveUser() &&
         isValidId(fileAnalysisId) &&
         isValidFileAnalysis(incoming()) &&
         incoming().fileAnalysisId == fileAnalysisId &&
         incoming().userId == request.auth.uid &&
         incoming().createdAt == request.time &&
-        ownsReport(incoming().reportId);
+        ownsReportForRepo(incoming().reportId, incoming().repositoryId);
 
-      allow update: if isSignedIn() &&
+      allow update: if isActiveUser() &&
         isValidId(fileAnalysisId) &&
         isValidFileAnalysis(incoming()) &&
         incoming().fileAnalysisId == existing().fileAnalysisId &&
@@ -435,17 +451,17 @@ service cloud.firestore {
         (isOwner(existing().userId) || isAdmin()) &&
         incoming().diff(existing()).affectedKeys().hasOnly(['summary']);
 
-      allow delete: if isSignedIn() && isValidId(fileAnalysisId) && (isOwner(existing().userId) || isAdmin());
+      allow delete: if isActiveUser() && isValidId(fileAnalysisId) && (isOwner(existing().userId) || isAdmin());
     }
 
     // =========================================================================
     // 7. /conversations/{conversationId} — Repository-linked conversations
     // =========================================================================
     match /conversations/{conversationId} {
-      allow get: if isSignedIn() && isValidId(conversationId) && (isOwner(existing().userId) || isAdmin());
-      allow list: if isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
+      allow get: if isActiveUser() && isValidId(conversationId) && (isOwner(existing().userId) || isAdmin());
+      allow list: if isActiveUser() && (isAdmin() || existing().userId == request.auth.uid);
 
-      allow create: if isSignedIn() &&
+      allow create: if isActiveUser() &&
         isValidId(conversationId) &&
         isValidConversation(incoming()) &&
         incoming().conversationId == conversationId &&
@@ -454,7 +470,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         ownsRepository(incoming().repositoryId);
 
-      allow update: if isSignedIn() &&
+      allow update: if isActiveUser() &&
         isValidId(conversationId) &&
         isValidConversation(incoming()) &&
         incoming().conversationId == existing().conversationId &&
@@ -465,17 +481,17 @@ service cloud.firestore {
         (isOwner(existing().userId) || isAdmin()) &&
         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'lastMessagePreview', 'messageCount', 'updatedAt']);
 
-      allow delete: if isSignedIn() && isValidId(conversationId) && (isOwner(existing().userId) || isAdmin());
+      allow delete: if isActiveUser() && isValidId(conversationId) && (isOwner(existing().userId) || isAdmin());
     }
 
     // =========================================================================
     // 8. /messages/{messageId} — User messages and personal notes
     // =========================================================================
     match /messages/{messageId} {
-      allow get: if isSignedIn() && isValidId(messageId) && (isOwner(existing().userId) || isAdmin());
-      allow list: if isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
+      allow get: if isActiveUser() && isValidId(messageId) && (isOwner(existing().userId) || isAdmin());
+      allow list: if isActiveUser() && (isAdmin() || existing().userId == request.auth.uid);
 
-      allow create: if isSignedIn() &&
+      allow create: if isActiveUser() &&
         isValidId(messageId) &&
         isValidMessage(incoming()) &&
         incoming().messageId == messageId &&
@@ -484,7 +500,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         ownsConversation(incoming().conversationId);
 
-      allow update: if isSignedIn() &&
+      allow update: if isActiveUser() &&
         isValidId(messageId) &&
         isValidMessage(incoming()) &&
         incoming().messageId == existing().messageId &&
@@ -495,17 +511,17 @@ service cloud.firestore {
         (isOwner(existing().userId) || isAdmin()) &&
         incoming().diff(existing()).affectedKeys().hasOnly(['content', 'sender', 'sourceReferences', 'updatedAt']);
 
-      allow delete: if isSignedIn() && isValidId(messageId) && (isOwner(existing().userId) || isAdmin());
+      allow delete: if isActiveUser() && isValidId(messageId) && (isOwner(existing().userId) || isAdmin());
     }
 
     // =========================================================================
     // 9. /activityHistory/{activityId} — Append-only audit & activity trail
     // =========================================================================
     match /activityHistory/{activityId} {
-      allow get: if isSignedIn() && isValidId(activityId) && (isOwner(existing().userId) || isAdmin());
-      allow list: if isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
+      allow get: if isActiveUser() && isValidId(activityId) && (isOwner(existing().userId) || isAdmin());
+      allow list: if isActiveUser() && (isAdmin() || existing().userId == request.auth.uid);
 
-      allow create: if isSignedIn() &&
+      allow create: if isActiveUser() &&
         isValidId(activityId) &&
         isValidActivityHistory(incoming()) &&
         incoming().activityId == activityId &&

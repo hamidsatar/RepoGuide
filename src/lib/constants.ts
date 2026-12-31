@@ -3,7 +3,7 @@
  * and firestore.rules so client validation and database enforcement never drift.
  */
 
-export const BOOTSTRAPPED_ADMIN_EMAIL = '70202973@student.uol.edu.pk';
+export const BOOTSTRAPPED_ADMIN_EMAIL = 'f20242661251@umt.edu.pk';
 
 export const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 export const GITHUB_URL_PATTERN = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;

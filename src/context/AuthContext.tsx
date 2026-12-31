@@ -2,6 +2,7 @@ import { createContext, useCallback, useEffect, useState, type ReactNode } from 
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { auth } from '../lib/firebase';
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../lib/constants';
+import { getSafeErrorMessage } from '../lib/firestoreErrors';
 import { checkAdminMarker, ensureUserProfile, logoutUser } from '../services/authService';
 import { getUserProfile } from '../services/userService';
 import type { UserProfile } from '../types';
@@ -10,9 +11,12 @@ export interface AuthContextValue {
   user: User | null;
   profile: UserProfile | null;
   isAdmin: boolean;
+  isSuspended: boolean;
   loading: boolean;
   authReady: boolean;
+  profileError: string | null;
   refreshProfile: () => Promise<void>;
+  retryProfileLoad: () => Promise<void>;
   signOut: () => Promise<void>;
 }
 
@@ -24,17 +28,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isAdmin, setIsAdmin] = useState(false);
   const [loading, setLoading] = useState(true);
   const [authReady, setAuthReady] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
 
   const hydrateUser = useCallback(async (firebaseUser: User | null) => {
     if (!firebaseUser) {
       setUser(null);
       setProfile(null);
       setIsAdmin(false);
+      setProfileError(null);
       setLoading(false);
       setAuthReady(true);
       return;
     }
 
+    setLoading(true);
+    setProfileError(null);
     setUser(firebaseUser);
     try {
       const userProfile = await ensureUserProfile(firebaseUser);
@@ -48,7 +56,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setIsAdmin(isBootstrappedAdmin || hasAdminMarker || userProfile.role === 'admin');
     } catch (error) {
       console.error('Failed to load user profile:', error);
+      setProfile(null);
       setIsAdmin(false);
+      setProfileError(
+        getSafeErrorMessage(
+          error,
+          'Unable to load your profile from Firestore. Please check that Cloud Firestore is enabled and security rules are deployed.'
+        )
+      );
     } finally {
       setLoading(false);
       setAuthReady(true);
@@ -67,18 +82,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const latest = await getUserProfile(auth.currentUser.uid);
     if (latest) {
       setProfile(latest);
+      setProfileError(null);
     }
   }, []);
+
+  const retryProfileLoad = useCallback(async () => {
+    await hydrateUser(auth.currentUser);
+  }, [hydrateUser]);
 
   const signOut = useCallback(async () => {
     await logoutUser();
     setUser(null);
     setProfile(null);
     setIsAdmin(false);
+    setProfileError(null);
   }, []);
 
+  const isSuspended = profile?.status === 'suspended';
+
   return (
-    <AuthContext.Provider value={{ user, profile, isAdmin, loading, authReady, refreshProfile, signOut }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        profile,
+        isAdmin,
+        isSuspended,
+        loading,
+        authReady,
+        profileError,
+        refreshProfile,
+        retryProfileLoad,
+        signOut,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

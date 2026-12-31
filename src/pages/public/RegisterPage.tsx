@@ -5,7 +5,7 @@ import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Card, CardBody } from '../../components/ui/Card';
 import { useNotifications } from '../../hooks/useNotifications';
-import { loginWithGoogle, registerWithEmail } from '../../services/authService';
+import { registerWithEmail } from '../../services/authService';
 import { validateEmail, validateFullName, validatePassword } from '../../lib/validators';
 import { getSafeErrorMessage } from '../../lib/firestoreErrors';
 
@@ -25,7 +25,6 @@ export function RegisterPage() {
     form?: string;
   }>({});
   const [submitting, setSubmitting] = useState(false);
-  const [googleLoading, setGoogleLoading] = useState(false);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -57,20 +56,6 @@ export function RegisterPage() {
     }
   };
 
-  const handleGoogleSignIn = async () => {
-    setErrors({});
-    setGoogleLoading(true);
-    try {
-      await loginWithGoogle();
-      notify('success', 'Account ready', 'Signed in with Google.');
-      navigate('/dashboard', { replace: true });
-    } catch (err) {
-      setErrors({ form: getSafeErrorMessage(err, 'Google sign-in failed. Please try again.') });
-    } finally {
-      setGoogleLoading(false);
-    }
-  };
-
   return (
     <div className="min-h-[calc(100vh-140px)] flex items-center justify-center px-4 py-14">
       <div className="w-full max-w-[400px] space-y-6">
@@ -89,22 +74,6 @@ export function RegisterPage() {
                 {errors.form}
               </div>
             )}
-
-            <Button
-              variant="secondary"
-              className="w-full"
-              loading={googleLoading}
-              disabled={submitting}
-              onClick={() => void handleGoogleSignIn()}
-            >
-              Continue with Google
-            </Button>
-
-            <div className="flex items-center gap-3 text-xs text-slate-500">
-              <div className="flex-1 h-px bg-white/[0.06]" />
-              <span>or</span>
-              <div className="flex-1 h-px bg-white/[0.06]" />
-            </div>
 
             <form onSubmit={handleSubmit} className="space-y-4" noValidate>
               <Input
@@ -146,7 +115,7 @@ export function RegisterPage() {
                 error={errors.confirmPassword}
                 placeholder="Re-enter your password"
               />
-              <Button type="submit" className="w-full" loading={submitting} disabled={googleLoading}>
+              <Button type="submit" className="w-full" loading={submitting}>
                 Create account
               </Button>
             </form>

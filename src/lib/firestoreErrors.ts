@@ -78,7 +78,13 @@ export function getSafeErrorMessage(error: unknown, fallback = 'Something went w
     return 'Too many attempts. Please wait a moment and try again.';
   }
   if (raw.includes('auth/operation-not-allowed')) {
-    return 'Email/Password sign-in is not enabled yet in Firebase Authentication. Enable it in the Firebase Console or sign in with Google.';
+    return 'This sign-in method is not enabled yet in Firebase Authentication. Enable it in the Firebase Console and try again.';
+  }
+  if (raw.includes('auth/configuration-not-found')) {
+    return 'Firebase Authentication is not configured for this project yet. Enable Authentication in the Firebase Console.';
+  }
+  if (raw.includes('auth/unauthorized-domain')) {
+    return 'This domain is not authorized in Firebase Authentication. Add localhost or your app domain under Authorized domains.';
   }
   if (raw.includes('auth/popup-closed-by-user')) {
     return 'Sign-in window was closed before completing authentication.';
@@ -88,6 +94,9 @@ export function getSafeErrorMessage(error: unknown, fallback = 'Something went w
   }
   if (raw.includes('Missing or insufficient permissions') || raw.includes('PERMISSION_DENIED')) {
     return 'You do not have permission to perform this action.';
+  }
+  if (raw.includes('NOT_FOUND') && raw.includes('database')) {
+    return 'Cloud Firestore database has not been created for this Firebase project yet. Create it in the Firebase Console.';
   }
   if (raw.includes('the client is offline') || raw.includes('network-request-failed')) {
     return 'Network connection error. Please check your connection and retry.';
