@@ -9,20 +9,39 @@ import {
   updateProfile,
   type User,
 } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
 import { auth, authPersistenceReady, db } from '../lib/firebase';
-import { LIMITS } from '../lib/constants';
-import { handleFirestoreError, OperationType } from '../lib/firestoreErrors';
+import { BOOTSTRAPPED_ADMIN_EMAIL, LIMITS } from '../lib/constants';
+import { getSafeErrorMessage, handleFirestoreError, OperationType } from '../lib/firestoreErrors';
 import { sanitizeText } from '../lib/validators';
 import { logActivity } from './activityService';
 import type { UserProfile } from '../types';
 
 const USERS_COLLECTION = 'users';
+const ADMINS_COLLECTION = 'admins';
 
 // Deduplicate concurrent ensureUserProfile calls (e.g. onAuthStateChanged firing during signup)
 const inFlightProfiles = new Map<string, Promise<UserProfile>>();
-// Preserve the name entered on the registration form before updateProfile completes
+// Track display name entered on the registration form before updateProfile completes
 const pendingDisplayNames = new Map<string, string>();
+// Deduplicate and prevent infinite loops for bootstrapped admin synchronization
+const inFlightAdminSync = new Map<string, Promise<AdminSyncResult>>();
+const attemptedAdminSyncUids = new Set<string>();
+
+export interface AdminSyncResult {
+  synced: boolean;
+  profile: UserProfile;
+  hasAdminMarker: boolean;
+  error?: string;
+}
+
+export function clearAdminSyncState(uid?: string): void {
+  if (uid) {
+    attemptedAdminSyncUids.delete(uid);
+  } else {
+    attemptedAdminSyncUids.clear();
+  }
+}
 
 export function rememberRegistrationName(email: string, name: string): void {
   const key = email.trim().toLowerCase();
@@ -158,9 +177,118 @@ export async function resendVerificationEmail(): Promise<void> {
 
 export async function checkAdminMarker(uid: string): Promise<boolean> {
   try {
-    const markerSnap = await getDoc(doc(db, 'admins', uid));
+    const markerSnap = await getDoc(doc(db, ADMINS_COLLECTION, uid));
     return markerSnap.exists();
   } catch {
     return false;
   }
+}
+
+/**
+ * Idempotently synchronize the bootstrapped administrator's Firestore records
+ * (users/{uid}.role = 'admin', status = 'active', and /admins/{uid} marker)
+ * using a single writeBatch.
+ *
+ * Security guarantees:
+ * - Only runs when email strictly matches BOOTSTRAPPED_ADMIN_EMAIL AND emailVerified is true.
+ * - Refreshes the Firebase ID token silently via getIdToken(true) without logging/exposing it.
+ * - Server-side enforcement remains strictly inside firestore.rules (isAdmin()).
+ * - Deduplicates concurrent calls and stops retrying automatically after a failed attempt.
+ */
+export async function syncBootstrappedAdminRecord(
+  firebaseUser: User,
+  currentProfile: UserProfile
+): Promise<AdminSyncResult> {
+  const emailMatches =
+    (firebaseUser.email || '').trim().toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+
+  if (!firebaseUser.emailVerified || !emailMatches) {
+    return { synced: false, profile: currentProfile, hasAdminMarker: false };
+  }
+
+  const uid = firebaseUser.uid;
+  const existingTask = inFlightAdminSync.get(uid);
+  if (existingTask) {
+    return existingTask;
+  }
+
+  if (attemptedAdminSyncUids.has(uid)) {
+    const hasMarker = await checkAdminMarker(uid);
+    return { synced: false, profile: currentProfile, hasAdminMarker: hasMarker };
+  }
+
+  const task = (async (): Promise<AdminSyncResult> => {
+    const userRef = doc(db, USERS_COLLECTION, uid);
+    const adminRef = doc(db, ADMINS_COLLECTION, uid);
+
+    try {
+      // Refresh ID token claims silently so Firestore rules see email_verified: true
+      await firebaseUser.getIdToken(true);
+
+      const markerSnap = await getDoc(adminRef);
+      const markerExists = markerSnap.exists();
+      const needsUserUpdate =
+        currentProfile.role !== 'admin' || currentProfile.status !== 'active';
+      const needsAdminMarker = !markerExists;
+
+      if (!needsUserUpdate && !needsAdminMarker) {
+        attemptedAdminSyncUids.add(uid);
+        return { synced: false, profile: currentProfile, hasAdminMarker: true };
+      }
+
+      const batch = writeBatch(db);
+      if (needsUserUpdate) {
+        batch.update(userRef, {
+          role: 'admin',
+          status: 'active',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      if (needsAdminMarker) {
+        // Only created when absent because firestore.rules forbids updating /admins/{uid}
+        batch.set(adminRef, {
+          uid,
+          grantedBy: uid,
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
+      attemptedAdminSyncUids.add(uid);
+
+      void logActivity({
+        userId: uid,
+        action: 'admin_bootstrapped',
+        entityType: 'user',
+        entityId: uid,
+        summary: 'Synchronized verified bootstrap administrator record',
+      });
+
+      const refreshedSnap = await getDoc(userRef);
+      const updatedProfile = refreshedSnap.exists()
+        ? (refreshedSnap.data() as UserProfile)
+        : { ...currentProfile, role: 'admin' as const, status: 'active' as const };
+
+      return { synced: true, profile: updatedProfile, hasAdminMarker: true };
+    } catch (error) {
+      // Mark attempted so permission or rule-deployment errors cannot cause infinite loops
+      attemptedAdminSyncUids.add(uid);
+      const safeMessage = getSafeErrorMessage(
+        error,
+        'Unable to synchronize administrator record. Please verify Firestore rules are deployed.'
+      );
+      console.warn('Bootstrap admin synchronization skipped:', safeMessage);
+      return {
+        synced: false,
+        profile: currentProfile,
+        hasAdminMarker: false,
+        error: safeMessage,
+      };
+    } finally {
+      inFlightAdminSync.delete(uid);
+    }
+  })();
+
+  inFlightAdminSync.set(uid, task);
+  return task;
 }

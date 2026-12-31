@@ -3,7 +3,13 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import { auth } from '../lib/firebase';
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../lib/constants';
 import { getSafeErrorMessage } from '../lib/firestoreErrors';
-import { checkAdminMarker, ensureUserProfile, logoutUser } from '../services/authService';
+import {
+  checkAdminMarker,
+  clearAdminSyncState,
+  ensureUserProfile,
+  logoutUser,
+  syncBootstrappedAdminRecord,
+} from '../services/authService';
 import { getUserProfile } from '../services/userService';
 import type { UserProfile } from '../types';
 
@@ -53,15 +59,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       const activeUser = auth.currentUser || firebaseUser;
-      const userProfile = await ensureUserProfile(activeUser);
-      setProfile(userProfile);
+      let userProfile = await ensureUserProfile(activeUser);
 
       const isBootstrappedAdmin =
-        activeUser.emailVerified &&
-        activeUser.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
-      const hasAdminMarker = isBootstrappedAdmin ? true : await checkAdminMarker(activeUser.uid);
+        Boolean(activeUser.emailVerified) &&
+        activeUser.email?.trim().toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
 
-      setIsAdmin(isBootstrappedAdmin || hasAdminMarker || userProfile.role === 'admin');
+      let hasAdminMarker = false;
+      if (isBootstrappedAdmin) {
+        // Complete idempotent admin bootstrap before deciding admin navigation
+        const syncResult = await syncBootstrappedAdminRecord(activeUser, userProfile);
+        userProfile = syncResult.profile;
+        hasAdminMarker = syncResult.hasAdminMarker;
+      } else {
+        hasAdminMarker = await checkAdminMarker(activeUser.uid);
+      }
+
+      setProfile(userProfile);
+      setIsAdmin(hasAdminMarker || userProfile.role === 'admin');
     } catch (error) {
       console.error('Failed to load user profile:', error);
       setProfile(null);
@@ -95,11 +110,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const retryProfileLoad = useCallback(async () => {
+    clearAdminSyncState(auth.currentUser?.uid);
     await hydrateUser(auth.currentUser);
   }, [hydrateUser]);
 
   const signOut = useCallback(async () => {
+    const signingOutUid = auth.currentUser?.uid;
     await logoutUser();
+    clearAdminSyncState(signingOutUid);
     setUser(null);
     setProfile(null);
     setIsAdmin(false);
