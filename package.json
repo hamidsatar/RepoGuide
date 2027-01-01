@@ -8,7 +8,11 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "seed:dry-run": "tsx scripts/seed.ts --dry-run",
+    "seed": "tsx scripts/seed.ts",
+    "seed:cleanup": "tsx scripts/cleanup-seed.ts",
+    "seed:cleanup:dry-run": "tsx scripts/cleanup-seed.ts --dry-run"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
@@ -32,6 +36,7 @@
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
     "esbuild": "^0.28.2",
+    "firebase-admin": "^14.7.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2"
