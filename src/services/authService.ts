@@ -9,10 +9,7 @@ import {
   updateProfile,
   type User,
 } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
-import { auth, authPersistenceReady, db } from '../lib/firebase';
-import { BOOTSTRAPPED_ADMIN_EMAIL, LIMITS } from '../lib/constants';
-import { getSafeErrorMessage, handleFirestoreError, OperationType } from '../lib/firestoreErrors';
+
 import { sanitizeText } from '../lib/validators';
 import { logActivity } from './activityService';
 import type { UserProfile } from '../types';
@@ -42,6 +39,18 @@ export function clearAdminSyncState(uid?: string): void {
     attemptedAdminSyncUids.clear();
   }
 }
+
+export function rememberRegistrationName(email: string, name: string): void {
+  const key = email.trim().toLowerCase();
+  if (key && name.trim()) {
+    pendingDisplayNames.set(key, sanitizeText(name, LIMITS.NAME_MAX));
+  }
+}
+
+// Deduplicate concurrent ensureUserProfile calls (e.g. onAuthStateChanged firing during signup)
+const inFlightProfiles = new Map<string, Promise<UserProfile>>();
+// Track display name entered on the registration form before updateProfile finishes
+const pendingDisplayNames = new Map<string, string>();
 
 export function rememberRegistrationName(email: string, name: string): void {
   const key = email.trim().toLowerCase();
@@ -115,11 +124,6 @@ export async function registerWithEmail(name: string, email: string, password: s
   const cleanEmail = email.trim();
   const cleanName = sanitizeText(name, LIMITS.NAME_MAX);
   rememberRegistrationName(cleanEmail, cleanName);
-
-  await authPersistenceReady;
-  try {
-    const credential = await createUserWithEmailAndPassword(auth, cleanEmail, password);
-    await updateProfile(credential.user, { displayName: cleanName });
 
     // Attempt sending email verification (non-blocking if SMTP not yet customized)
     sendEmailVerification(credential.user).catch(() => {});

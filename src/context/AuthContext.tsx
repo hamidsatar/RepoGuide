@@ -3,13 +3,6 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import { auth } from '../lib/firebase';
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../lib/constants';
 import { getSafeErrorMessage } from '../lib/firestoreErrors';
-import {
-  checkAdminMarker,
-  clearAdminSyncState,
-  ensureUserProfile,
-  logoutUser,
-  syncBootstrappedAdminRecord,
-} from '../services/authService';
 import { getUserProfile } from '../services/userService';
 import type { UserProfile } from '../types';
 
@@ -50,6 +43,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setLoading(true);
     setProfileError(null);
     setUser(firebaseUser);
+
     try {
       // Refresh Firebase Auth user metadata so emailVerified reflects link clicks promptly
       try {
@@ -110,7 +104,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const retryProfileLoad = useCallback(async () => {
-    clearAdminSyncState(auth.currentUser?.uid);
     await hydrateUser(auth.currentUser);
   }, [hydrateUser]);
 
